@@ -201,7 +201,7 @@ z_o = interp2(local.xGrid, local.yGrid, local.zGrid_abs, local.xEast_R, local.yN
 % Interleave vertices for the polygon patch: [Inside1, Outside1, Outside2, Inside2]
 X_patch = [local.xEast_L(1:end-1)'; local.xEast_R(1:end-1)'; local.xEast_R(2:end)'; local.xEast_L(2:end)'];
 Y_patch = [local.yNorth_L(1:end-1)'; local.yNorth_R(1:end-1)'; local.yNorth_R(2:end)'; local.yNorth_L(2:end)'];
-% Z_patch = [z_i(1:end-1)'; z_o(1:end-1)'; z_o(2:end)'; z_i(2:end)'];
+Z_patch = [z_i(1:end-1)'; z_o(1:end-1)'; z_o(2:end)'; z_i(2:end)'];
 
 % Plot Geometric Baseline (Minimum Curvature)
 scatter3(x_opt, y_opt, z_opt_abs + 0.1, 15, v_prof_mid(1:length(x_opt)), 'filled', 'DisplayName', 'MCP Flying Lap Path');
