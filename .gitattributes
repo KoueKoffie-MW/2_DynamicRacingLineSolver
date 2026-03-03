@@ -1,0 +1,12 @@
+# Presentations
+*.pptx binary
+
+# MATLAB & Simulink
+*.mat binary
+*.slx binary
+
+# Project Outputs & Data
+*.tif binary
+*.zip binary
+*.kmz binary
+*.crg binary
