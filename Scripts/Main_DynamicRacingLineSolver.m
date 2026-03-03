@@ -14,8 +14,8 @@ if ~exist(optConfig.outputFolder, 'dir')
     mkdir(optConfig.outputFolder);
 end
 
-% Load exported data from TFB (Relative path assumes 1_TerrainFetcherBlender and 2_DynamicRacingLineSolver share a parent folder)
-tfbDataPath = fullfile('..', '..', '1_TerrainFetcherBlender', 'Output', [optConfig.trackName, '_all.mat']);
+% Load exported data from TFB 
+tfbDataPath = fullfile(fileparts(mfilename('fullpath')), '..', '..', '1_TerrainFetcherBlender', 'Output', [optConfig.trackName, '_all.mat']);
 if exist(tfbDataPath, 'file')
     load(tfbDataPath); % Loads: Elev, config, track, combined, local, terrain
 else
@@ -24,7 +24,7 @@ end
 
 %% 2. Generate Geometric Baseline (Minimum Curvature Path)
 disp('Step 2: Calculating Geometric Baseline...');
-[x_opt, y_opt, aYaw_opt, z_opt_abs, z_opt_rel, Dis_opt, N_track, trackData, x_c, y_c, aYaw_c, z_c_abs] = calculateGeometricBaseline(local, optConfig);
+[x_opt, y_opt, aYaw_opt, z_opt_abs, z_opt_rel, theta_bank, Dis_opt, N_track, trackData, x_c, y_c, aYaw_c, z_c_abs] = calculateGeometricBaseline(local, optConfig);
 
 trajMCP = [x_opt' y_opt'];
 
@@ -40,18 +40,42 @@ ds = sqrt(dx.^2 + dy.^2);
 dYaw = diff(unwrap(aYaw_opt')); % Signed curvature (negative vs positive representing left vs right turns)
 kappa = dYaw ./ (ds + 1e-6); % Curvature
 
-% Theoretical Max Velocity strictly based on lateral grip limit
-% Since lateral grip ay_max = anmax + k_df*v^2, and we need v^2 * kappa = ay_max
-% Then v^2 * kappa = anmax + k_df*v^2  =>  v^2 * (kappa - k_df) = anmax
-% Therefore v_max = sqrt(anmax / (kappa - k_df))
+% 3D Dynamics: Incline & Vertical Curvature
+dz = diff(z_opt_abs);
+theta_incline = atan2(dz, ds); % Positive slope is Uphill
+k_vertical = gradient(unwrap(theta_incline)) ./ (ds + 1e-6); % Positive is Compression (Bottom of hill)
+
+% Ensure bank array matches derivatives length
+theta_bank = theta_bank(1:end-1);
+
+% Theoretical Max Velocity based on lateral grip limit with 3D Dynamics
+% F_z = (m*g)*cos(incline)*cos(bank) + m*v^2*k_vertical + k_df*v^2
 v_mcp = zeros(size(kappa));
 for i = 1:length(kappa)
     k_mag = abs(kappa(i));
-    if k_mag > optConfig.k_df
-        % Corner is sharp enough to be limited by lateral friction
-        v_mcp(i) = sqrt(optConfig.anmax / (k_mag - optConfig.k_df));
+    if k_mag > 1e-4
+        % Roots of the lateral force balance polynomial
+        % Force_Lateral = F_z * mu_lat + Gravity_Lateral
+        % m * v^2 * kappa = [ (m*g)*cos(incline)*cos(bank) + m*v^2*k_vert + k_df*v^2 ] * (anmax/g) + m*g*sin(bank)*sign(kappa)
+        g = 9.81;
+        mu_lat = optConfig.anmax / g;
+        
+        % Grouping v^2 terms:
+        % m * v^2 * kappa - m * v^2 * k_vert * mu_lat - k_df * v^2 * mu_lat =  (m*g)*cos(incline)*cos(bank)*mu_lat + m*g*sin(bank)*sign(kappa)
+        % v^2 * ( m*kappa - m*k_vert*mu_lat - k_df*mu_lat ) = Fixed Forces
+        
+        fixed_forces = (optConfig.m * g) * cos(theta_incline(i)) * cos(theta_bank(i)) * mu_lat ...
+                     + (optConfig.m * g) * sin(theta_bank(i)) * sign(kappa(i));
+                     
+        velocity_coef = (optConfig.m * k_mag) - (optConfig.m * k_vertical(i) * mu_lat) - (optConfig.k_df * mu_lat);
+        
+        if velocity_coef > 0 && fixed_forces > 0
+            v_mcp(i) = sqrt(fixed_forces / velocity_coef);
+        else
+            v_mcp(i) = optConfig.max_vel; % Aero dominates entirely
+        end
     else
-        % Corner is effectively a straight line (Aero downforce provides infinite grip)
+        % Straight line
         v_mcp(i) = optConfig.max_vel;
     end
 end
@@ -61,23 +85,32 @@ v_mcp = [v_mcp, v_mcp(end)]; % Pad to same length as trajectory
 N = length(v_mcp);
 v_prof = v_mcp; % Initialize with lateral maximum
 
-% Pad kappa out by 1 index so it matches the length of v_prof
+% Pad physics out by 1 index so it matches the length of v_prof
 kappa_pad = [kappa, kappa(end)];
+incline_pad = [theta_incline, theta_incline(end)];
+kvert_pad = [k_vertical, k_vertical(end)];
+bank_pad = [theta_bank, theta_bank(end)];
+
+% Pad physics out by 1 index so it matches the length of v_prof
+kappa_pad = [kappa, kappa(end)];
+incline_pad = [theta_incline, theta_incline(end)];
+kvert_pad = [k_vertical, k_vertical(end)];
+bank_pad = [theta_bank, theta_bank(end)];
 
 % --- Generate Lap Profiles ---
 % 1. Middle Laps (Flying lap - continuous speed across finish line)
 disp('   -> Integrating Middle Laps (Flying Lap)...');
-v_prof_mid = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, NaN, NaN);
+v_prof_mid = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, NaN, NaN, incline_pad, kvert_pad, bank_pad);
 % Run a second pass to enforce periodic boundary conditions across the start/finish line
-v_prof_mid = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, v_prof_mid(end), v_prof_mid(end));
+v_prof_mid = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, v_prof_mid(end), v_prof_mid(end), incline_pad, kvert_pad, bank_pad);
 
 % 2. First Lap (Standing Start)
 disp('   -> Integrating First Lap (Standing Start)...');
-v_prof_1st = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, 1.0, v_prof_mid(1));
+v_prof_1st = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, 1.0, v_prof_mid(1), incline_pad, kvert_pad, bank_pad);
 
 % 3. Last Lap (Wide Open Throttle Finish / Infinite Straight)
 disp('   -> Integrating Last Lap (WOT Finish)...');
-v_prof_last = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, v_prof_mid(end), NaN);
+v_prof_last = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, v_prof_mid(end), NaN, incline_pad, kvert_pad, bank_pad);
 
 % Step 5b: Integrate Timestamps
 dt_1st = [ds, ds(end)] ./ v_prof_1st;
@@ -157,24 +190,51 @@ toc;
 close all;
 disp('Step 7: Plotting resulting optimal paths...');
 
-figure('Name', sprintf('Optimal Racing Line - %.2fs Flying Lap', lapTime_mid), 'NumberTitle', 'off', 'Color', 'w');
-hold on; grid on; axis equal;
+figure('Name', sprintf('Optimal Racing Line 3D - %.2fs Flying Lap', lapTime_mid), 'NumberTitle', 'off', 'Color', 'w');
+hold on; grid on; view(3);
 
-% Plot Track Boundaries
-plot(local.xEast_L, local.yNorth_L, 'k-', 'LineWidth', 1.5, 'DisplayName', 'Inner Boundary');
-plot(local.xEast_R, local.yNorth_R, 'k-', 'LineWidth', 1.5, 'DisplayName', 'Outer Boundary');
+
+% Plot 3D Asphalt Track Surface using Patch (Weaving inner and outer boundaries)
+z_i = interp2(local.xGrid, local.yGrid, local.zGrid_abs, local.xEast_L, local.yNorth_L);
+z_o = interp2(local.xGrid, local.yGrid, local.zGrid_abs, local.xEast_R, local.yNorth_R);
+
+% Interleave vertices for the polygon patch: [Inside1, Outside1, Outside2, Inside2]
+X_patch = [local.xEast_L(1:end-1)'; local.xEast_R(1:end-1)'; local.xEast_R(2:end)'; local.xEast_L(2:end)'];
+Y_patch = [local.yNorth_L(1:end-1)'; local.yNorth_R(1:end-1)'; local.yNorth_R(2:end)'; local.yNorth_L(2:end)'];
+% Z_patch = [z_i(1:end-1)'; z_o(1:end-1)'; z_o(2:end)'; z_i(2:end)'];
 
 % Plot Geometric Baseline (Minimum Curvature)
-scatter(x_opt, y_opt, 15, v_prof_mid(1:length(x_opt)), 'filled', 'DisplayName', 'MCP Flying Lap Path');
+scatter3(x_opt, y_opt, z_opt_abs + 0.1, 15, v_prof_mid(1:length(x_opt)), 'filled', 'DisplayName', 'MCP Flying Lap Path');
 colormap(gca, 'jet');
 c = colorbar;
 c.Label.String = 'Velocity (m/s)';
 
-title(sprintf('Optimal Racing Line [%s]\n1st: %.2fs | Mid: %.2fs | Last: %.2fs (Theory: %.2fs)', ...
+% Constrain the Z-axis to the immediate vicinity of the track
+zlim([min(z_opt_abs) - 50, max(z_opt_abs) + 50]);
+
+% Constrain the color scale to the track's true speed range
+clim([min(v_prof_mid(1:length(x_opt))), max(v_prof_mid(1:length(x_opt)))]);
+
+title(sprintf('Optimal 3D Racing Line [%s]\n1st: %.2fs | Mid: %.2fs | Last: %.2fs (Theory: %.2fs)', ...
     optConfig.trackName, lapTime_1st, lapTime_mid, lapTime_last, lapTime_Theory), 'FontSize', 12, 'FontWeight', 'bold');
 xlabel('East (m)');
 ylabel('North (m)');
+zlabel('Elevation (m)');
 legend('Location', 'best');
+axis equal
+% Plot Terrain
+t_surf = surf(local.xGrid, local.yGrid, local.zGrid_abs-0.9, ...
+    'FaceColor', [0.3 0.5 0.3], 'EdgeColor', 'none', 'FaceAlpha', 1, 'DisplayName', 'Terrain');
+material(t_surf, 'dull');
+% shading interp;
+camlight left;
+lighting gouraud;
+% Plot Road
+p_road = patch(X_patch, Y_patch, Z_patch+0.1, [0.3 0.3 0.3], 'EdgeColor', 'none', 'DisplayName', 'Asphalt Track');
+material(p_road, 'dull');
+p_road.FaceLighting = 'gouraud';
+camlight left;
+
 hold off;
 
 %% 8. Yaw and Velocity Comparison Plots

@@ -1,4 +1,4 @@
-function v_prof = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, v_start, v_end)
+function v_prof = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, v_start, v_end, incline_pad, kvert_pad, bank_pad)
 %calculateDynamicSpeedProfile Runs forward/backward integration for dynamic limits
     
     N = length(v_mcp);
@@ -11,7 +11,7 @@ function v_prof = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, 
 
     % --- Forward Pass (Acceleration Limits) ---
     for i = 1:N-1
-        [ay_max, at_max, ~] = getDynamicGGV(v_prof(i), optConfig);
+        [ay_max, at_max, ~] = getDynamicGGV(v_prof(i), optConfig, incline_pad(i), kvert_pad(i), bank_pad(i), kappa_pad(i));
         
         Ay = (v_prof(i)^2) * kappa_pad(i);
         Ay_ratio = min(abs(Ay) / ay_max, 1.0); 
@@ -28,7 +28,7 @@ function v_prof = calculateDynamicSpeedProfile(v_mcp, kappa_pad, ds, optConfig, 
 
     % --- Backward Pass (Braking Limits) ---
     for i = N-1:-1:1
-        [ay_max, ~, ab_max] = getDynamicGGV(v_prof(i+1), optConfig);
+        [ay_max, ~, ab_max] = getDynamicGGV(v_prof(i+1), optConfig, incline_pad(i+1), kvert_pad(i+1), bank_pad(i+1), kappa_pad(i+1));
         
         Ay = (v_prof(i+1)^2) * kappa_pad(i+1);
         Ay_ratio = min(abs(Ay) / ay_max, 1.0);
