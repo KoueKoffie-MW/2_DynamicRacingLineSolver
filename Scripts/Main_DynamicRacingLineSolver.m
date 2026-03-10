@@ -191,7 +191,7 @@ close all;
 disp('Step 7: Plotting resulting optimal paths...');
 
 figure('Name', sprintf('Optimal Racing Line 3D - %.2fs Flying Lap', lapTime_mid), 'NumberTitle', 'off', 'Color', 'w');
-hold on; grid on; view(3);
+hold on; grid on; view(3); 
 
 
 % Plot 3D Asphalt Track Surface using Patch (Weaving inner and outer boundaries)
@@ -214,26 +214,26 @@ zlim([min(z_opt_abs) - 50, max(z_opt_abs) + 50]);
 
 % Constrain the color scale to the track's true speed range
 clim([min(v_prof_mid(1:length(x_opt))), max(v_prof_mid(1:length(x_opt)))]);
-
+camlight left;
+camlight right;
 title(sprintf('Optimal 3D Racing Line [%s]\n1st: %.2fs | Mid: %.2fs | Last: %.2fs (Theory: %.2fs)', ...
     optConfig.trackName, lapTime_1st, lapTime_mid, lapTime_last, lapTime_Theory), 'FontSize', 12, 'FontWeight', 'bold');
 xlabel('East (m)');
 ylabel('North (m)');
 zlabel('Elevation (m)');
 legend('Location', 'best');
+
 axis equal
 % Plot Terrain
 t_surf = surf(local.xGrid, local.yGrid, local.zGrid_abs-0.9, ...
     'FaceColor', [0.3 0.5 0.3], 'EdgeColor', 'none', 'FaceAlpha', 1, 'DisplayName', 'Terrain');
 material(t_surf, 'dull');
-% shading interp;
-camlight left;
 lighting gouraud;
 % Plot Road
 p_road = patch(X_patch, Y_patch, Z_patch+0.1, [0.3 0.3 0.3], 'EdgeColor', 'none', 'DisplayName', 'Asphalt Track');
 material(p_road, 'dull');
 p_road.FaceLighting = 'gouraud';
-camlight left;
+
 
 hold off;
 
